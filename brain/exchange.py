@@ -25,6 +25,20 @@ SLOPE   = 0.02    # how hard the price pumps per share bought
 MIN_BUY = 10      # minimum Bucks per buy
 _TICKER_RE = re.compile(r"^[A-Z0-9]{2,8}$")
 
+# Idea Coins: fund people's dreams with the meme-coin mechanic.
+# FOUNDER ROYALTY — the creator earns this slice of every buy, credited straight
+# to their Bucks wallet. The fee comes OFF THE TOP before shares are minted, so
+# the curve stays exactly reversible and the pool can never go insolvent (free
+# founder shares would let a creator drain Bucks nobody paid in — this can't).
+FOUNDER_FEE_PCT = 0.03
+# GRADUATION — one-way threshold where an idea has proven crowd demand. A
+# graduated coin gets a badge, featured placement, and unlocks the founder's
+# real-world funding link (Kickstarter/GoFundMe/etc). Midas never touches real
+# money; the chart is the proof-of-demand the founder takes elsewhere.
+GRAD_HOLDERS = 10
+GRAD_MCAP    = 5000
+_URL_RE = re.compile(r"^https?://[^\s]{4,290}$")
+
 
 def _conn():
     return db.get_conn()
@@ -51,9 +65,11 @@ def init_db():
             created_at TEXT NOT NULL
         )""")
         acols = [r["name"] for r in c.execute("PRAGMA table_info(exch_assets)").fetchall()]
-        for col in ("link", "image", "proof", "status"):
+        for col in ("link", "image", "proof", "status", "fund_link", "graduated_at"):
             if col not in acols:
                 c.execute(f"ALTER TABLE exch_assets ADD COLUMN {col} TEXT")
+        if "earned" not in acols:
+            c.execute("ALTER TABLE exch_assets ADD COLUMN earned INTEGER DEFAULT 0")
         c.execute("""CREATE TABLE IF NOT EXISTS exch_holdings (
             user_id  INTEGER NOT NULL,
             asset_id INTEGER NOT NULL,
@@ -110,6 +126,17 @@ def market_cap(s):
 def _adjust(c, user_id, delta):
     c.execute("UPDATE parlor_wallet SET credits = credits + ?, updated=? WHERE user_id=?",
               (int(delta), _now(), user_id))
+
+
+def _credit(c, user_id, amount):
+    """Credit Bucks to a user who may never have opened a wallet (same lazy
+    opening-stake rule as parlor.get_balance, but inside THIS transaction)."""
+    r = c.execute("SELECT credits FROM parlor_wallet WHERE user_id=?", (user_id,)).fetchone()
+    if r is None:
+        c.execute("INSERT INTO parlor_wallet (user_id, credits, updated) VALUES (?,?,?)",
+                  (user_id, parlor.START_CREDITS + int(amount), _now()))
+    else:
+        _adjust(c, user_id, amount)
 
 
 def _log_price(c, asset_id, p):
@@ -172,10 +199,19 @@ def buy(user_id, ticker, bucks):
         if (a["status"] or "pending") != "listed":
             return {"error": "This listing isn't live for trading yet."}
         s = a["shares"] or 0.0
-        n = _shares_for(s, bucks)
+        # Founder royalty: comes off the top BEFORE shares are minted, so the
+        # curve's Bucks-in always equals its Bucks-out. No fee on self-buys.
+        founder = a["created_by"]
+        fee = int(round(bucks * FOUNDER_FEE_PCT)) if founder and founder != user_id else 0
+        net = bucks - fee
+        n = _shares_for(s, net)
         if n <= 0:
             return {"error": "Buy too small."}
         _adjust(c, user_id, -bucks)
+        if fee:
+            _credit(c, founder, fee)
+            c.execute("UPDATE exch_assets SET earned=COALESCE(earned,0)+? WHERE id=?",
+                      (fee, a["id"]))
         c.execute("UPDATE exch_assets SET shares=? WHERE id=?", (s + n, a["id"]))
         _log_price(c, a["id"], price(s + n))
         h = c.execute("SELECT shares,cost FROM exch_holdings WHERE user_id=? AND asset_id=?",
@@ -186,8 +222,21 @@ def buy(user_id, ticker, bucks):
         else:
             c.execute("INSERT INTO exch_holdings (user_id,asset_id,shares,cost) VALUES (?,?,?,?)",
                       (user_id, a["id"], n, bucks))
+        # Graduation: one-way. Crossing the demand threshold earns the badge,
+        # featured placement, and unlocks the founder's real-funding link.
+        graduated = False
+        if not a["graduated_at"]:
+            holders = c.execute(
+                "SELECT COUNT(*) AS n FROM exch_holdings WHERE asset_id=? AND shares>0",
+                (a["id"],)).fetchone()["n"]
+            if holders >= GRAD_HOLDERS and market_cap(s + n) >= GRAD_MCAP:
+                c.execute("UPDATE exch_assets SET graduated_at=? WHERE id=?",
+                          (_now(), a["id"]))
+                graduated = True
     return {"ok": True, "shares": round(n, 4), "avg_price": round(bucks / n, 4),
-            "new_price": round(price(s + n), 4), "balance": parlor.get_balance(user_id)}
+            "new_price": round(price(s + n), 4), "balance": parlor.get_balance(user_id),
+            "royalty": fee, "graduated": graduated,
+            "founder": founder, "asset_name": a["name"], "asset_ticker": a["ticker"]}
 
 
 def sell(user_id, ticker, shares):
@@ -231,6 +280,25 @@ def sell(user_id, ticker, shares):
             "new_price": round(price(max(0.0, s - sell_n)), 4), "balance": parlor.get_balance(user_id)}
 
 
+def set_fund_link(user_id, ticker, url):
+    """The founder's OWN real-world funding page (Kickstarter/GoFundMe/etc).
+    Settable any time by the creator only; shown to traders once the coin
+    graduates. Midas never touches the money — we link out, that's it."""
+    url = (url or "").strip()
+    if url and not _URL_RE.match(url):
+        return {"error": "Link must start with http:// or https://."}
+    init_db()
+    with _conn() as c:
+        a = c.execute("SELECT id, created_by FROM exch_assets WHERE ticker=?",
+                      ((ticker or "").upper(),)).fetchone()
+        if not a:
+            return {"error": "No such asset."}
+        if a["created_by"] != user_id:
+            return {"error": "Only the founder can set the funding link."}
+        c.execute("UPDATE exch_assets SET fund_link=? WHERE id=?", (url[:300], a["id"]))
+    return {"ok": True, "fund_link": url[:300]}
+
+
 # ── views ────────────────────────────────────────────────────────────────────
 
 def list_assets(category=None, limit=300):
@@ -245,11 +313,15 @@ def list_assets(category=None, limit=300):
             holders = c.execute(
                 "SELECT COUNT(*) AS n FROM exch_holdings WHERE asset_id=? AND shares>0",
                 (a["id"],)).fetchone()["n"]
+            keys = a.keys()
             out.append({"id": a["id"], "name": a["name"], "ticker": a["ticker"],
                         "category": a["category"] or "Culture", "blurb": a["blurb"] or "",
                         "price": round(price(s), 4), "shares": round(s, 2),
                         "mcap": int(round(market_cap(s))), "holders": holders,
-                        "change_pct": round((price(s) / BASE - 1) * 100, 1)})
+                        "change_pct": round((price(s) / BASE - 1) * 100, 1),
+                        "graduated": bool("graduated_at" in keys and a["graduated_at"])})
+    # graduated ideas lead the board — proven demand is the showcase
+    out.sort(key=lambda x: (not x["graduated"],))
     return out[:limit]
 
 
@@ -282,7 +354,11 @@ def get_asset(ticker):
                 "status": a["status"] or "pending", "owner": owner,
                 "price": round(price(s), 4), "shares": round(s, 2),
                 "mcap": int(round(market_cap(s))), "holders": holders,
-                "change_pct": round((price(s) / BASE - 1) * 100, 1), "history": history}
+                "change_pct": round((price(s) / BASE - 1) * 100, 1), "history": history,
+                "graduated": bool(g("graduated_at")), "graduated_at": g("graduated_at"),
+                "fund_link": g("fund_link"), "earned": (a["earned"] if "earned" in keys and a["earned"] else 0),
+                "royalty_pct": FOUNDER_FEE_PCT * 100,
+                "grad_holders": GRAD_HOLDERS, "grad_mcap": GRAD_MCAP}
 
 
 def portfolio(user_id):

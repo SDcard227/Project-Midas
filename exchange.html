@@ -87,6 +87,8 @@
     .c-own.del:hover{color:var(--red)}
     .c-edited{font-family:var(--mono);font-size:.58rem;color:var(--dim);margin-left:4px}
     .c-edit-ta{width:100%;font-family:var(--title);font-size:.92rem;border:1px solid var(--border2);background:var(--bg);padding:9px 11px;outline:none;resize:vertical;min-height:54px;color:var(--text);margin:4px 0}
+    .asset.grad{border-color:var(--amber)}
+    .grad-badge{font-size:.9rem}
   </style>
 </head>
 <body>
@@ -174,8 +176,8 @@ function renderMarket(){
   let shown=CAT==='All'?DATA.assets:DATA.assets.filter(a=>a.category===CAT);
   shown=sortAssets(shown);
   const grid=shown.length?('<div class="grid">'+shown.map(a=>
-    '<div class="asset" onclick="openDetail(\''+esc(a.ticker)+'\')">'+
-      '<div class="a-top"><span class="a-tick">$'+esc(a.ticker)+'</span><span class="a-cat">'+esc(a.category)+'</span></div>'+
+    '<div class="asset'+(a.graduated?' grad':'')+'" onclick="openDetail(\''+esc(a.ticker)+'\')">'+
+      '<div class="a-top"><span class="a-tick">$'+esc(a.ticker)+(a.graduated?' <span class="grad-badge" title="Graduated: proven crowd demand">&#127891;</span>':'')+'</span><span class="a-cat">'+esc(a.category)+'</span></div>'+
       '<div class="a-name">'+esc(a.name)+'</div>'+
       (a.blurb?'<div class="a-blurb">'+esc(a.blurb)+'</div>':'')+
       '<div class="a-stats"><span class="a-price">'+fmt(a.price)+' B</span> '+chg(a)+'<span>cap '+fmt(a.mcap)+'</span><span>'+a.holders+' holders</span></div>'+
@@ -191,6 +193,18 @@ async function openDetail(ticker){
   const mine=ME&&a.owner&&a.owner.id===ME.id;
   const contact=(ME&&a.owner&&!mine)?'<a class="btn" href="messages.html?u='+a.owner.id+'">Contact founder &rarr;</a>':'';
   const ownerLine=a.owner?('<div class="d-row">Listed by <b>'+esc(a.owner.name)+(a.owner.handle?(' @'+esc(a.owner.handle)):'')+'</b>'+(contact?(' &middot; '+contact):'')+'</div>'):'';
+  // ── Idea Coins: graduation status + the real-world funding bridge ──
+  const gradBadge=a.graduated?'<div class="d-row" style="color:var(--amber)"><b>&#127891; GRADUATED</b> &middot; proven crowd demand ('+a.holders+' holders, '+fmt(a.mcap)+' cap)</div>':'';
+  const gradProgress=(!a.graduated&&a.grad_holders)?'<div class="d-row" style="color:var(--dim)">Graduation: '+a.holders+'/'+a.grad_holders+' holders &middot; '+fmt(a.mcap)+'/'+fmt(a.grad_mcap)+' cap &mdash; cross both and the funding bridge opens</div>':'';
+  const fundBtn=(a.graduated&&a.fund_link&&httpOk(a.fund_link))?'<div class="d-row"><a class="btn buy" href="'+esc(a.fund_link)+'" target="_blank" rel="noopener noreferrer">Fund this for real &rarr;</a><span style="font-family:var(--mono);font-size:.6rem;color:var(--dim)">off Midas, on the founder\'s own page</span></div>':'';
+  const founderPanel=mine?(
+    '<div class="trade" style="border-top:1px dashed var(--border2)">'+
+      '<div class="field" style="flex:2"><label>Your real funding link (Kickstarter/GoFundMe/&hellip;) &mdash; shown once the coin graduates</label>'+
+      '<input id="fundUrl" type="url" placeholder="https://" value="'+esc(a.fund_link||'')+'"></div>'+
+      '<button class="btn" onclick="saveFundLink(\''+esc(a.ticker)+'\')">Save link</button>'+
+      '<div class="field" style="flex:1;min-width:150px"><label>Founder royalty earned</label>'+
+      '<div style="font-family:var(--mono);color:var(--green);padding:9px 0"><b>'+fmt(a.earned||0)+' B</b> ('+(a.royalty_pct||3)+'% of every buy)</div></div>'+
+    '</div>'):'';
   const img=(a.image&&httpOk(a.image))?'<img class="d-img" src="'+esc(a.image)+'" alt="" onerror="this.style.display=\'none\'">':'';
   const link=(a.link&&httpOk(a.link))?'<div class="d-row">Link: <a href="'+esc(a.link)+'" target="_blank" rel="noopener noreferrer">'+esc(a.link)+'</a></div>':'';
   const proof=a.proof?'<div class="d-row" style="display:block">Proof of concept: <b>'+esc(a.proof)+'</b></div>':'';
@@ -210,9 +224,10 @@ async function openDetail(ticker){
       (a.blurb?'<p style="color:var(--mid);margin:8px 0">'+esc(a.blurb)+'</p>':'')+
       '<div class="d-row"><span class="a-price" style="font-size:1.1rem">'+fmt(a.price)+' B</span> '+chg(a)+' &middot; market cap <b>'+fmt(a.mcap)+'</b> &middot; <b>'+a.holders+'</b> holders</div>'+
       sparkline(a.history)+
+      gradBadge+gradProgress+fundBtn+
       link+proof+ownerLine+
-      trade+
-      '<div class="note">Price rises as people buy and falls as they sell (a bonding curve). Early backers win if a name runs. Play-money only, a taste game, not real investing.</div>'+
+      trade+founderPanel+
+      '<div class="note">Price rises as people buy and falls as they sell (a bonding curve). Early backers win if a name runs, and the founder earns '+(a.royalty_pct||3)+'% of every buy. Play-money only, a taste game, not real investing — real funding happens on the founder\'s own page after graduation.</div>'+
     '</div>'+
     '<div id="adisc" class="panel"><div class="muted">loading discussion…</div></div>';
   loadAComments(a.ticker);
@@ -238,6 +253,12 @@ async function loadAComments(ticker){
       cOwnControls(c,ticker)+'</div>';
   }).join(''):'<div class="muted" style="padding:10px 0">No takes yet. Start the thread.</div>';
   $('adisc').innerHTML='<div style="font-family:var(--mono);font-size:.62rem;letter-spacing:.14em;color:var(--dim);text-transform:uppercase;margin-bottom:12px">Discussion &middot; '+cs.length+'</div>'+box+list;
+}
+async function saveFundLink(ticker){
+  const url=($('fundUrl').value||'').trim();
+  const r=await (await fetch('/api/exchange/fundlink',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker,url})})).json();
+  if(r.error){ midasToast(r.error,'error'); return; }
+  midasToast(url?'Funding link saved — it goes live when your coin graduates.':'Funding link cleared.');
 }
 async function postAComment(ticker){
   const el=$('acmt'); const text=(el.value||'').trim(); if(text.length<2){ midasToast('Say a little more.','error'); return; }

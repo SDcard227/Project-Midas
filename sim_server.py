@@ -1633,12 +1633,37 @@ def api_exchange_portfolio():
 
 @app.route("/api/exchange/buy", methods=["POST"])
 def api_exchange_buy():
-    from brain import exchange
+    from brain import exchange, notifications
     u = _current_user()
     if not u:
         return jsonify({"error": "Log in to trade."}), 401
     data = request.get_json(silent=True) or {}
     res = exchange.buy(u["id"], data.get("ticker", ""), data.get("bucks"))
+    if res.get("ok") and res.get("founder") and res["founder"] != u["id"]:
+        try:
+            if res.get("graduated"):
+                notifications.push(res["founder"], "graduation",
+                                   f"🎓 {res.get('asset_name')} GRADUATED — proven demand! "
+                                   f"Set your funding link so backers can fund it for real.",
+                                   f"exchange.html?ticker={res.get('asset_ticker')}")
+            elif res.get("royalty"):
+                notifications.push(res["founder"], "royalty",
+                                   f"+{res['royalty']} Bucks founder royalty on {res.get('asset_ticker')}",
+                                   f"exchange.html?ticker={res.get('asset_ticker')}")
+        except Exception:
+            pass
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/exchange/fundlink", methods=["POST"])
+def api_exchange_fundlink():
+    """Founder-only: set the real-world funding link revealed at graduation."""
+    from brain import exchange
+    u = _current_user()
+    if not u:
+        return jsonify({"error": "Log in first."}), 401
+    data = request.get_json(silent=True) or {}
+    res = exchange.set_fund_link(u["id"], data.get("ticker", ""), data.get("url", ""))
     return jsonify(res), (400 if res.get("error") else 200)
 
 
