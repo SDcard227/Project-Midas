@@ -183,6 +183,19 @@
     .rel-summary{font-size:.86rem;color:var(--mid);line-height:1.55;margin-bottom:6px}
     .rel-src{padding:11px 0;border-top:1px solid var(--border)}
     .detail-tk{font-family:var(--mono);font-size:1.5rem;letter-spacing:.08em;margin-bottom:6px}
+    /* ── Full Report: the brief + the confidence receipt ── */
+    .rcp{margin:2px 0 20px;border:1px solid var(--border);background:var(--card);padding:14px 16px}
+    .rcp-brief{font-size:.88rem;color:var(--mid);line-height:1.6;white-space:pre-line;margin-bottom:8px}
+    .rcp-tag{font-family:var(--mono);font-size:.56rem;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+    .rcp-row{display:flex;align-items:center;gap:10px;margin:9px 0 3px}
+    .rcp-lbl{font-family:var(--mono);font-size:.6rem;letter-spacing:.08em;text-transform:uppercase;min-width:118px;color:var(--dim)}
+    .rcp-bar{flex:1;height:7px;background:var(--surface);border:1px solid var(--border);position:relative}
+    .rcp-fill{position:absolute;top:0;left:0;bottom:0;background:var(--teal)}
+    .rcp-val{font-family:var(--mono);font-size:.7rem;min-width:46px;text-align:right;color:var(--mid)}
+    .rcp-note{font-size:.75rem;color:var(--dim);line-height:1.5;margin:2px 0 6px}
+    .rcp-src{display:inline-block;font-family:var(--mono);font-size:.62rem;border:1px solid var(--border2);padding:2px 8px;border-radius:2px;margin:3px 5px 3px 0;color:var(--mid)}
+    .rcp-notes{margin:10px 0 0;padding-left:2px;font-size:.77rem;color:var(--mid);line-height:1.6;list-style:none}
+    .rcp-formula{font-family:var(--mono);font-size:.66rem;color:var(--mid);background:var(--surface);border:1px dashed var(--border2);padding:8px 10px;margin-top:12px;line-height:1.5}
     @media(max-width:760px){nav{padding:0 18px}.nav-links{display:none}.grid2{grid-template-columns:1fr}}
   </style>
   <style id="mobile-nav">
@@ -571,19 +584,62 @@ async function openDetail(eventId, ticker){
   const ov=document.getElementById('detail-overlay');
   ov.style.display='flex'; document.body.style.overflow='hidden';
   const main=document.getElementById('detail-main'), side=document.getElementById('detail-side');
-  main.innerHTML='<div class="muted">loading sources…</div>';
+  main.innerHTML='<div class="muted">building the full report…</div>';
   side.innerHTML='<div class="detail-h2">Discussion</div><div id="detail-cmt"><div class="muted">loading…</div></div>';
   try{
-    const d=await (await fetch('/api/ticker/'+encodeURIComponent(ticker))).json();
-    renderSources(d, ticker);
+    const row=WIRE_ROWS.find(r=>r&&r.id===eventId)||null;
+    const [d, rep]=await Promise.all([
+      fetch('/api/ticker/'+encodeURIComponent(ticker)).then(r=>r.json()),
+      fetch('/api/report/'+encodeURIComponent(ticker)).then(r=>r.json()).catch(()=>null)
+    ]);
+    renderSources(d, ticker, rep, row);
   }catch(e){ main.innerHTML='<div class="muted">Could not load sources.</div>'; }
   loadComments(eventId, ticker, document.getElementById('detail-cmt'));
+}
+function barRow(label, frac, val, color){
+  const pct=Math.max(0,Math.min(100,Math.round((frac||0)*100)));
+  return '<div class="rcp-row"><span class="rcp-lbl">'+label+'</span>'+
+    '<span class="rcp-bar"><span class="rcp-fill" style="width:'+pct+'%;background:'+(color||'var(--teal)')+'"></span></span>'+
+    '<span class="rcp-val">'+val+'</span></div>';
+}
+function reportHTML(rep){
+  if(!rep||!rep.available) return '';
+  const ex=rep.explain||{}, co=ex.corroboration||{}, eq=ex.event_quality||{}, rc=ex.recency||{};
+  let h='<div class="detail-h2">The story so far</div><div class="rcp">'+
+    '<div class="rcp-brief">'+esc((rep.summary&&rep.summary.text)||'')+'</div>'+
+    '<span class="rcp-tag">'+((rep.summary&&rep.summary.ai)?'AI brief &middot; the Midas desk':'auto-built brief &middot; no AI key')+
+    ' &middot; from '+(rep.headlines_used||0)+' headline'+(rep.headlines_used==1?'':'s')+'</span></div>';
+  h+='<div class="detail-h2">Why this confidence</div><div class="rcp">';
+  h+=barRow('Corroboration', co.value, Math.round((co.value||0)*100)+'%');
+  h+='<div>'+(co.sources||[]).map(s=>'<span class="rcp-src">'+esc(s.name)+' &middot; trust '+Math.round((s.trust||0.5)*100)+'%</span>').join('')+'</div>';
+  h+='<div class="rcp-note">'+esc(co.note||'')+'</div>';
+  h+=barRow('Event-type record', Math.max(0,(eq.multiplier||1)-0.5), '&times;'+(eq.multiplier||1).toFixed(2), 'var(--amber)');
+  h+='<div class="rcp-note">'+esc(eq.event_type||'')+' events: '+(eq.record?((eq.record.hits||0)+' hit'+(eq.record.hits==1?'':'s')+' / '+(eq.record.misses||0)+' miss'+(eq.record.misses==1?'':'es')+' graded'):'')+'. '+esc(eq.note||'')+'</div>';
+  h+=barRow('Freshness', rc.factor, Math.round((rc.factor||0)*100)+'%', 'var(--green)');
+  h+='<div class="rcp-note">Last mention '+(rc.hours_since_last||0)+'h ago &middot; the score halves every '+(rc.half_life_hours||12)+'h of silence.</div>';
+  h+='<div class="rcp-formula">'+Math.round((co.value||0)*100)+'% corroboration &times; '+(eq.multiplier||1).toFixed(2)+' record &times; '+Math.round((rc.factor||0)*100)+'% freshness = <b>'+Math.round(ex.final!=null?ex.final:rep.confidence)+'</b></div>';
+  const notes=(ex.raise_notes||[]).map(n=>'<li><span style="color:var(--green)">&#9650;</span> '+esc(n)+'</li>')
+    .concat((ex.lower_notes||[]).map(n=>'<li><span style="color:var(--red)">&#9660;</span> '+esc(n)+'</li>')).join('');
+  if(notes) h+='<ul class="rcp-notes">'+notes+'</ul>';
+  return h+'</div>';
+}
+function keylessReportHTML(row){
+  const p=row&&row.conf_parts; if(!p) return '';
+  let h='<div class="detail-h2">Why this confidence</div><div class="rcp">';
+  h+='<div class="rcp-note">Auto-tagged card (no AI key): the score is corroboration counting &mdash; a base for the first story, +30 per extra independent source, small nudges for sentiment clarity and a top-tier source.</div>';
+  h+=barRow('Base (first story)', p.base/100, '+'+p.base);
+  h+=barRow('Corroboration', p.corroboration/100, '+'+p.corroboration);
+  h+=barRow('Sentiment clarity', p.sentiment_clarity/100, '+'+p.sentiment_clarity, 'var(--amber)');
+  h+=barRow('Reliable source', p.reliable_source/100, '+'+p.reliable_source, 'var(--green)');
+  h+='<div>'+(p.sources||[]).map(s=>'<span class="rcp-src">'+esc(s)+'</span>').join('')+'</div>';
+  h+='<div class="rcp-formula">'+p.base+' + '+p.corroboration+' + '+p.sentiment_clarity+' + '+p.reliable_source+' = <b>'+Math.round(row.confidence||0)+'</b> (capped at 93)</div>';
+  return h+'</div>';
 }
 function closeDetail(){
   document.getElementById('detail-overlay').style.display='none';
   document.body.style.overflow='';
 }
-function renderSources(d, ticker){
+function renderSources(d, ticker, rep, row){
   const main=document.getElementById('detail-main');
   const conf=Math.round(d.confidence||0);
   let total=0; (d.events||[]).forEach(ev=> total+=((ev.articles||[]).length));
@@ -591,9 +647,16 @@ function renderSources(d, ticker){
   let h='<div class="detail-tk" style="color:'+tcol+'">'+dirArrow(d.direction)+esc(ticker)+' <a href="company.html?ticker='+encodeURIComponent(ticker)+'" style="font-family:var(--mono);font-size:.58rem;color:var(--teal);text-decoration:none;letter-spacing:.06em;vertical-align:middle">company &rarr;</a></div>';
   h+='<div style="margin-bottom:18px"><span class="conf-num" style="font-size:2.2rem;color:'+confColor(conf)+'">'+conf+'</span> '+
     '<span class="chip '+stageClass(d.stage)+'">'+esc(d.stage)+'</span> <span class="chip '+esc(d.direction)+'">'+esc(d.direction)+'</span></div>';
-  h+='<div class="detail-h2">What makes this reliable</div>';
-  h+='<div class="rel-summary">'+total+' source mention'+(total==1?'':'s')+' across '+((d.events||[]).length)+' event'+(((d.events||[]).length)==1?'':'s')+
-     '. Confidence rises only as <b>independent</b> sources corroborate, and decays if they go quiet. Rate each source to tune how much the system trusts it.</div>';
+  // The Full Report: the confidence receipt + summary brief. Falls back to the
+  // keyless receipt for auto-tagged cards, then to the generic explainer.
+  const report=reportHTML(rep)||keylessReportHTML(row);
+  if(report){
+    h+=report;
+  } else {
+    h+='<div class="detail-h2">What makes this reliable</div>';
+    h+='<div class="rel-summary">'+total+' source mention'+(total==1?'':'s')+' across '+((d.events||[]).length)+' event'+(((d.events||[]).length)==1?'':'s')+
+       '. Confidence rises only as <b>independent</b> sources corroborate, and decays if they go quiet. Rate each source to tune how much the system trusts it.</div>';
+  }
   h+='<div class="detail-h2" style="margin-top:20px">Sources &middot; where the info is pulled</div>';
   for(const ev of (d.events||[])){
     for(const a of (ev.articles||[])){

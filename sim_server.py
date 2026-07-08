@@ -764,6 +764,21 @@ def api_ticker(symbol):
                         "direction": "neutral", "events": [], "error": str(e)})
 
 
+@app.route("/api/report/<symbol>")
+def api_report(symbol):
+    """The Whisper Full Report: the receipt behind a confidence score (per-source
+    trust, corroboration, decay) + a summary brief of the corroborating news.
+    The brief is AI-written when a key is set, template-built otherwise, and
+    cached until the story changes — so clicking around stays near-free."""
+    try:
+        from brain.report import build_report
+        return jsonify(build_report(symbol))
+    except Exception as e:
+        _log.warning(f"Report failed for {symbol}: {e}")
+        return jsonify({"ticker": (symbol or "").upper(), "available": False,
+                        "error": str(e)})
+
+
 # ── SEARCH: "type anything -> news + whispers on it" ─────────────────────────
 _NAME_TO_TICKER = {
     "apple":"AAPL","microsoft":"MSFT","nvidia":"NVDA","amazon":"AMZN","alphabet":"GOOGL",
