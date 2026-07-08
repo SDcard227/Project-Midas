@@ -219,13 +219,21 @@ def fetch_headlines() -> list:
     unit of corroboration, so keep them granular and distinct."""
     from concurrent.futures import ThreadPoolExecutor
     headlines = []
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {ex.submit(fn): fn.__name__ for fn in (_fetch_sec, _fetch_reddit, _fetch_stocktwits, _fetch_rss)}
-        for fut in futs:
-            try:
-                headlines.extend(fut.result(timeout=20) or [])
-            except Exception as e:
-                log.debug(f"{futs[fut]} failed: {e}")
+    # NOT a `with` block: the context manager exit is shutdown(wait=True), which
+    # blocks until every fetch thread actually RETURNS — the .result(timeout=20)
+    # only bounds how long we wait for the answer. SEC/StockTwits loop many
+    # sequential requests inside one future, and from a datacenter IP (Render)
+    # a throttled source can drag one future out for minutes, hanging the whole
+    # scan (the Wire then reports "warming" forever). Take what's ready in 20s,
+    # abandon stragglers (daemon threads), move on.
+    ex = ThreadPoolExecutor(max_workers=4)
+    futs = {ex.submit(fn): fn.__name__ for fn in (_fetch_sec, _fetch_reddit, _fetch_stocktwits, _fetch_rss)}
+    for fut in futs:
+        try:
+            headlines.extend(fut.result(timeout=20) or [])
+        except Exception as e:
+            log.debug(f"{futs[fut]} failed: {e}")
+    ex.shutdown(wait=False)
     log.info(f"Fetched {len(headlines)} headlines across all sources")
     # Dedup exact re-listings (same title+source) so one article isn't classified twice
     # and the wire doesn't repeat itself. Cross-source dupes are kept — that's corroboration.
