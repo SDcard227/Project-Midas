@@ -2172,6 +2172,31 @@ def api_parlor_autoresolve():
     return jsonify({"resolved": _parlor_autoresolve()})
 
 
+# ── The Wire runs on its own ─────────────────────────────────────────────────
+_WIRE_AUTOSCAN_MIN = float(os.getenv("MIDAS_WIRE_AUTOSCAN_MIN", "20"))
+
+
+def _wire_autoscan_loop():
+    """Re-scan the news firehose on a clock, so fresh whispers appear without
+    anyone loading the page. Skips a cycle when request traffic already
+    refreshed the cache. On Render's free tier the instance sleeps when idle —
+    point a free pinger (cron-job.org / UptimeRobot) at /api/health every
+    10-15 min to keep this loop breathing; see render.yaml for the how-to.
+    MIDAS_WIRE_AUTOSCAN_MIN=0 disables (default 20)."""
+    global _whisper_data, _whisper_ts
+    period = max(300.0, _WIRE_AUTOSCAN_MIN * 60.0)
+    while True:
+        _time.sleep(period)
+        try:
+            if _time.time() - (_whisper_ts or 0) >= period - 60:
+                from brain.news_pipeline import run_scan
+                _whisper_data = run_scan()
+                _whisper_ts = _time.time()
+                _log.info("wire autoscan: cache refreshed")
+        except Exception as e:
+            _log.warning(f"wire autoscan error: {e}")
+
+
 try:
     _threading.Thread(target=_prewarm, daemon=True).start()
 except Exception as _e:
@@ -2192,6 +2217,13 @@ except Exception as _e:
 
 try:
     _threading.Thread(target=_parlor_autoresolve_loop, daemon=True).start()
+except Exception as _e:
+    pass
+
+
+try:
+    if _WIRE_AUTOSCAN_MIN > 0:
+        _threading.Thread(target=_wire_autoscan_loop, daemon=True).start()
 except Exception as _e:
     pass
 

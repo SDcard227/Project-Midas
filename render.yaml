@@ -2,6 +2,14 @@
 # Use as a Blueprint (New + > Blueprint), or copy the build/start commands into
 # an existing Render web service. The background threads (prewarm + rep re-scoring)
 # start at module level, so gunicorn runs them on import.
+#
+# SELF-RUNNING WIRE: the app re-scans the news firehose every 20 min on its own
+# (MIDAS_WIRE_AUTOSCAN_MIN, 0 disables). Render's FREE tier sleeps the instance
+# after ~15 idle minutes, which pauses every background loop — so give it a
+# heartbeat: point any free uptime pinger (cron-job.org or uptimerobot.com)
+# at   https://project-midas.onrender.com/api/health   every 10 minutes.
+# That keeps the instance awake (750 free hrs/month covers one always-on
+# service), the Wire scanning, the Parlor settling — and kills cold starts too.
 databases:
   - name: midas-db
     plan: free            # free Postgres -> accounts/trades/listings PERSIST across deploys + restarts
