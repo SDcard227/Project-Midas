@@ -35,7 +35,31 @@
     + '.midas-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(12px);z-index:9999;background:#1e1a14;color:#f5f0e8;font-family:"Share Tech Mono",monospace;font-size:.78rem;letter-spacing:.03em;padding:11px 18px;border-radius:4px;box-shadow:0 8px 28px rgba(0,0,0,.25);opacity:0;transition:opacity .25s,transform .25s;max-width:90vw;text-align:center}'
     + '.midas-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}'
     + '.midas-toast.err{background:#8a3030;color:#fff}'
-    + 'html[data-theme="dark"] .midas-toast{background:#ece6da;color:#14120e}';
+    + 'html[data-theme="dark"] .midas-toast{background:#ece6da;color:#14120e}'
+    /* ⓘ glossary — dotted terms + a tap/hover definition popover */
+    + '[data-def]{border-bottom:1px dotted #9a9088;cursor:help}'
+    + '.mds-pop{position:absolute;z-index:9998;max-width:300px;background:#1e1a14;color:#f5f0e8;'
+    + 'font-family:"Outfit",sans-serif;font-size:.8rem;line-height:1.55;padding:10px 13px;'
+    + 'border-radius:4px;box-shadow:0 10px 30px rgba(0,0,0,.3)}'
+    + '.mds-pop b{display:block;font-family:"Share Tech Mono",monospace;font-size:.6rem;'
+    + 'letter-spacing:.14em;text-transform:uppercase;color:#d9b23a;margin-bottom:4px}'
+    + 'html[data-theme="dark"] .mds-pop{background:#ece6da;color:#14120e}'
+    /* Mobile burger nav — same rules pages already ship; injected here so the
+       four pages without their own copy (funnies/privacy/sim/terms) get it too */
+    + '.nav-burger{display:none;background:none;border:none;font-size:1.6rem;line-height:1;color:#1e1a14;cursor:pointer;padding:0 6px;z-index:300}'
+    + '@media(max-width:760px){.nav-burger{display:block}'
+    + 'nav .nav-links{display:none;position:fixed;top:60px;left:0;right:0;flex-direction:column;gap:0;background:rgba(245,240,232,0.98);border-bottom:1px solid #c4bdb0;padding:6px 0;box-shadow:0 10px 24px rgba(30,26,20,.10)}'
+    + 'nav .nav-links.open{display:flex}nav .nav-links li{padding:0}'
+    + 'nav .nav-links a{display:block;padding:13px 24px;font-size:0.95rem}}'
+    + 'html[data-theme="dark"] nav .nav-links{background:rgba(20,18,14,.98)}'
+    /* Universal mobile hardening (every page loads this file) */
+    + '@media(max-width:760px){'
+    +   'input,textarea,select{font-size:16px!important}'          /* stop iOS zoom-jump */
+    +   '.panel,.card{overflow-x:auto;-webkit-overflow-scrolling:touch}' /* tables scroll inside, page never side-scrolls */
+    +   'table{min-width:480px}'
+    +   '.wrap{padding-left:16px!important;padding-right:16px!important}'
+    +   '.conf-head{flex-wrap:wrap}'
+    + '}';
   var st = document.createElement('style');
   st.textContent = css;
   document.head.appendChild(st);
@@ -90,6 +114,58 @@
       });
     }
   })();
+
+  // ⓘ Glossary — plain-language definitions for Midas jargon. Pages opt in by
+  // adding data-def="term" to any element; unknown terms fail silently. Hover
+  // shows on desktop, tap toggles on phones (where hover doesn't exist).
+  var GLOSSARY = {
+    'leak':          'The rawest stage of a signal: one lone source mentioning something. Could be an early edge, could be noise.',
+    'whisper':       'Two independent sources are now saying the same thing. Someone else noticed too.',
+    'swell':         'Three or four independent sources corroborating and rising. The edge zone, where "before the outlets" lives.',
+    'hauler':        'Five or more independent sources. Confirmed, broad, big enough that the story has hauled itself into the open.',
+    'stale':         'The story went quiet. With no new mentions, confidence decays away on its own.',
+    'confidence':    '0-100 trust in a signal. Grows as independent sources corroborate (weighted by each source’s track record) and decays while a story is quiet. Click any story for the full receipt.',
+    'source trust':  'How much the system believes a source, learned two ways: how often it was RIGHT about real price moves, plus how the crowd rates it. Every source starts neutral at 50%.',
+    'ladder':        'The escalation ladder a signal climbs as sources corroborate: leak → whisper → swell → hauler.',
+    'bucks':         'Midas’ play-money currency. Never real cash, never cashable out, so the games stay skill contests, not gambling.',
+    'parimutuel':    'All stakes go into one shared pool. The crowd’s bets set the odds, and when the market settles, the winning side splits the whole pool.',
+    'pool':          'Everyone’s stakes on this market, added together. Winners split it in proportion to what they staked.',
+    'tote odds':     'Odds set by the crowd’s money, not by a bookmaker: the split of the pool between YES and NO right now.',
+    'bonding curve': 'The price formula behind Exchange coins: each buy pushes the price up, each sell pushes it down. Early backers profit if a name runs — and exits are instant because the curve itself is the buyer.',
+    'scout rep':     'Credibility earned by backing ideas EARLY that later prove out. The leaderboard for taste.'
+  };
+  window.midasDefine = function (t) { return GLOSSARY[(t || '').toLowerCase()] || null; };
+  var _pop = null, _popPinned = false;
+  function _defHide() { if (_pop && _pop.parentNode) _pop.parentNode.removeChild(_pop); _pop = null; _popPinned = false; }
+  function _defShow(el, pinned) {
+    var term = el.getAttribute('data-def') || '';
+    var text = window.midasDefine(term);
+    if (!text) return;
+    _defHide();
+    _pop = document.createElement('div');
+    _pop.className = 'mds-pop';
+    var b = document.createElement('b'); b.textContent = term;
+    _pop.appendChild(b); _pop.appendChild(document.createTextNode(text));
+    document.body.appendChild(_pop);
+    var r = el.getBoundingClientRect();
+    var left = Math.max(8, Math.min(window.innerWidth - _pop.offsetWidth - 8, r.left));
+    _pop.style.left = (left + window.scrollX) + 'px';
+    _pop.style.top = (r.bottom + 8 + window.scrollY) + 'px';
+    _popPinned = !!pinned;
+  }
+  document.addEventListener('mouseover', function (e) {
+    var el = e.target.closest && e.target.closest('[data-def]');
+    if (el && !_popPinned) _defShow(el, false);
+  });
+  document.addEventListener('mouseout', function (e) {
+    if (e.target.closest && e.target.closest('[data-def]') && !_popPinned) _defHide();
+  });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-def]');
+    if (el) { e.preventDefault(); if (_popPinned) { _defHide(); } else { _defShow(el, true); } }
+    else if (_pop) { _defHide(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') _defHide(); });
 
   // Grey Back/Forward when there's nowhere to go. The Navigation API (canGoBack/
   // canGoForward) is exact where supported; we fall back to history.length for Back,
@@ -154,6 +230,16 @@
     // URL). Public sections always show; the personal tabs (Profile, Messages, Settings)
     // only appear once you're logged in.
     var links = document.querySelector('nav .nav-links');
+    // Pages that never shipped their own burger still need one on phones.
+    var navEl = document.querySelector('nav');
+    if (navEl && links && !document.querySelector('.nav-burger')) {
+      var burger = document.createElement('button');
+      burger.className = 'nav-burger';
+      burger.setAttribute('aria-label', 'Menu');
+      burger.innerHTML = '&#9776;';
+      burger.onclick = function () { links.classList.toggle('open'); };
+      navEl.appendChild(burger);
+    }
     if (links) {
       var path = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
       var PUBLIC = [
