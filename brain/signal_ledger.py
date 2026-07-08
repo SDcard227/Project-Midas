@@ -198,6 +198,86 @@ class SignalLedger:
 
         return round(min(100.0, corroboration * quality * recency * 100.0), 1)
 
+    def confidence_explain(self, ev: dict) -> dict:
+        """
+        The receipt behind confidence(): every ingredient of the score, exactly as
+        computed, so the UI can show users WHY a number is what it is instead of
+        asking them to trust a bare 0-100. Same math as confidence() — if these
+        two ever disagree, that is a bug.
+        """
+        sources = []
+        weighted = 0.0
+        for s in ev["sources"]:
+            trust = self.source_trust(s)
+            weighted += trust * 2.0
+            sources.append({
+                "name": s,
+                "trust": trust,
+                "outcome_trust": round(self._reliability("source_rep", s), 4),
+                "crowd_trust": round(self._reliability("crowd_rep", s), 4),
+            })
+        corroboration = 1.0 - math.exp(-_SATURATION_K * weighted)
+
+        ev_rel = self._reliability("event_rep", ev["event_type"])
+        quality = 0.5 + ev_rel
+        ev_rec = self.state.get("event_rep", {}).get(ev["event_type"], {})
+
+        hours = (_now() - _parse(ev["last_seen"])).total_seconds() / 3600.0
+        recency = 0.5 ** (hours / _DECAY_HALFLIFE_H)
+
+        final = round(min(100.0, corroboration * quality * recency * 100.0), 1)
+
+        # Deterministic "what moves this" notes — worded off the actual state.
+        n = len(ev["sources"])
+        raise_notes = []
+        if n < 5:
+            # marginal lift from one more neutral-trust source, same saturation math
+            bumped = 1.0 - math.exp(-_SATURATION_K * (weighted + 0.5 * 2.0))
+            gain = round(min(100.0, bumped * quality * recency * 100.0) - final, 1)
+            raise_notes.append(f"One more independent source would add roughly "
+                               f"+{max(gain, 0.1)} points and push this toward "
+                               f"{'hauler' if n == 4 else 'the next stage'}.")
+        raise_notes.append("A fresh mention resets the decay clock to full strength.")
+        if any(s["trust"] < 0.5 for s in sources):
+            raise_notes.append("Some sources here carry below-neutral trust; the same "
+                               "story from a proven source would count for more.")
+        lower_notes = [
+            f"Silence: with no new mentions the score halves every "
+            f"{_DECAY_HALFLIFE_H:g} hours (it is {round(hours, 1)}h old now).",
+            "Sources being graded wrong on past calls lowers the weight of "
+            "everything they say next.",
+        ]
+
+        return {
+            "final": final,
+            "formula": "corroboration x event-type record x freshness x 100",
+            "corroboration": {
+                "value": round(corroboration, 4),
+                "weighted_sum": round(weighted, 3),
+                "independent_sources": n,
+                "sources": sources,
+                "note": "Saturating: the first few independent sources matter most; "
+                        "each is weighted by its learned trust.",
+            },
+            "event_quality": {
+                "event_type": ev["event_type"],
+                "multiplier": round(quality, 4),
+                "record": {"hits": ev_rec.get("hits", 0), "misses": ev_rec.get("misses", 0)},
+                "note": "How often this KIND of event has predicted real moves. "
+                        "Starts neutral (x1.0) until outcomes teach it.",
+            },
+            "recency": {
+                "factor": round(recency, 4),
+                "hours_since_last": round(hours, 1),
+                "half_life_hours": _DECAY_HALFLIFE_H,
+                "note": "Confidence decays while a story is quiet.",
+            },
+            "sentiment": {"bull": ev.get("bull", 0), "bear": ev.get("bear", 0),
+                          "breaking_mentions": ev.get("breaking", 0)},
+            "raise_notes": raise_notes,
+            "lower_notes": lower_notes,
+        }
+
     def stage(self, ev: dict) -> str:
         """The escalation ladder: leak -> whisper -> swell -> hauler (or stale)."""
         n = len(ev["sources"])

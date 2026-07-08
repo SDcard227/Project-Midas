@@ -195,9 +195,15 @@ def build_keyless_whispers(articles, limit=40):
             direction = "neutral"
         sentiment_bonus = min(6, abs(g["bull"] - g["bear"]) * 2)
         # confidence = corroboration first (1 src ~34, 2 ~67, 3 ~90), nudged by clarity + source quality
-        conf = min(93, 34 + (n - 1) * 30 + sentiment_bonus + (4 if g["reliable"] else 0))
+        reliable_bonus = 4 if g["reliable"] else 0
+        conf = min(93, 34 + (n - 1) * 30 + sentiment_bonus + reliable_bonus)
         latest = g["mentions"][-1]
         rows.append({
+            # the receipt: how this keyless confidence was built, for the report UI
+            "conf_parts": {"base": 34, "corroboration": (n - 1) * 30,
+                           "sentiment_clarity": sentiment_bonus,
+                           "reliable_source": reliable_bonus,
+                           "sources": sorted(s for s in g["sources"] if s)},
             "id": _sid(ticker),
             "ticker": ticker,
             "direction": direction,
