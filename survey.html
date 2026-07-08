@@ -272,13 +272,50 @@ function showProfile(){
       '<div class="prow"><div class="k">Suggested style</div><div class="v">'+STYLE[answers.style]+'</div></div>'+
       '<div class="prow"><div class="k">How it runs</div><div class="v">'+MODE[answers.mode]+'</div></div>'+
       (arch?'<div class="prow"><div class="k">How Midas tunes</div><div class="v">'+arch.tune+(arch.spread?' <span style="color:var(--teal)">Plus an anti-herd nudge, similar profiles get spread across different ideas so your edge stays yours.</span>':'')+'</div></div>':'')+
-      '<div class="pcta">'+
-        '<a class="a-green" href="whispers.html">See The Wire for your areas →</a>'+
-        '<a class="a-line" href="practice.html">Replay the '+STYLEHINT[answers.style]+' style →</a>'+
-      '</div>'+
       '<div class="pnote">Heads up: this filters what surfaces to your interests and comfort, it is education + tooling, not a recommendation to buy or sell any specific stock. You always make the call.</div>'+
-    '</div>'+
-    '<a class="retake" href="javascript:void(0)" onclick="location.reload()">↻ Retake the quiz</a>';
+    '</div>';
+  PCARD=document.getElementById('profile').innerHTML;   // step 1 of the guided setup
+  renderWiz(0);
+}
+
+// ── Guided setup: linear steps AFTER the quiz, always with Back and an exit.
+// You were dropped straight into the system before; now each step shows one
+// piece of Midas, you can step back, peek in a new tab, or bail any time.
+let PCARD='', WIZ=0;
+function wizSteps(){
+  const tuned=(answers.sectors&&answers.sectors.length)?('tuned to '+answers.sectors.join(', ')):'showing all sectors';
+  const card=(t,b,peek,peekLabel)=>'<div class="pcard"><div class="ptag">'+t+'</div>'+b+
+    (peek?'<div class="pcta"><a class="a-line" href="'+peek+'" target="_blank" rel="noopener">'+peekLabel+' (new tab) →</a></div>':'')+'</div>';
+  return [
+    {label:'Your profile', html:PCARD},
+    {label:'The Wire', html:card('Meet the markets · 1 of 3 — The Wire',
+      '<h2>The news, before the outlets</h2><p style="color:var(--mid);margin:8px 0">Live market whispers ranked by <b>confidence</b> (0-100): the score grows as independent sources corroborate a story and decays when it goes quiet. Click any story for the full report — the receipt behind the number and every source behind it. Your feed is '+tuned+'.</p>',
+      'whispers.html','Peek at The Wire')},
+    {label:'The Parlor', html:card('Meet the markets · 2 of 3 — The Parlor',
+      '<h2>Call it before it happens</h2><p style="color:var(--mid);margin:8px 0">Play-money prediction markets. Stake <b>Bucks</b> (your free starting 1,000 — never real cash), the crowd sets the odds, winners split the pool, and price markets settle themselves at the bell. Build a public record: W-L, win %, net.</p>',
+      'parlor.html','Peek at The Parlor')},
+    {label:'The Exchange', html:card('Meet the markets · 3 of 3 — The Exchange',
+      '<h2>Back ideas like stocks</h2><p style="color:var(--mid);margin:8px 0">Trade anything — artists, films, games, restaurants, ideas — on a bonding curve: buys pump the price, sells drop it, early backers profit if a name runs. Founders earn a royalty on every buy, and ideas that prove demand <b>graduate</b>. List your own dream, too.</p>',
+      'exchange.html','Peek at The Exchange')},
+    {label:'Finishing touches', html:card('Finishing touches',
+      '<h2>Make it yours</h2><p style="color:var(--mid);margin:8px 0">On your <a href="account.html" target="_blank" rel="noopener" style="color:var(--teal)">Account page</a> you can set a nickname and see your unique @handle (how people find and @mention you). The <b>Alerts</b> bell (bottom right when logged in) pings you on DMs, mentions, and settled bets. Dark mode lives in <a href="settings.html" target="_blank" rel="noopener" style="color:var(--teal)">Settings</a>.</p>'+
+      '<div class="pcta"><a class="a-green" href="whispers.html">Enter The Wire →</a><a class="a-line" href="practice.html">Or warm up in Replay ('+(STYLEHINT[answers.style]||'MIX')+') →</a></div>',
+      null,null)}
+  ];
+}
+function renderWiz(i){
+  const steps=wizSteps();
+  WIZ=Math.max(0,Math.min(steps.length-1,i));
+  const dots=steps.map((s,k)=>'<span title="'+s.label+'" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px;background:'+(k===WIZ?'var(--amber)':k<WIZ?'var(--green)':'var(--border2)')+'"></span>').join('');
+  const nav='<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px">'+
+    (WIZ>0?'<button class="cta" style="background:none;color:var(--mid);border:1px solid var(--border2)" onclick="renderWiz(WIZ-1)">← Back</button>'
+          :'<button class="cta" style="background:none;color:var(--mid);border:1px solid var(--border2)" onclick="document.getElementById(\'profile\').innerHTML=\'\';window.scrollTo({top:0,behavior:\'smooth\'})">← Back to the quiz</button>')+
+    '<span>'+dots+'</span>'+
+    (WIZ<steps.length-1?'<button class="cta" onclick="renderWiz(WIZ+1)">Next: '+steps[WIZ+1].label+' →</button>':'')+
+    '<a href="index.html" style="font-family:var(--mono);font-size:.66rem;color:var(--dim);text-decoration:underline;margin-left:auto">skip, let me explore on my own</a>'+
+  '</div>'+
+  '<a class="retake" href="javascript:void(0)" onclick="location.reload()">↻ Retake the quiz</a>';
+  document.getElementById('profile').innerHTML=steps[WIZ].html+nav;
   document.getElementById('profile').scrollIntoView({behavior:'smooth'});
 }
 
